@@ -56,7 +56,7 @@ function health() {
 }
 
 // ---------- routing
-const R = () => { const h = location.hash.replace(/^#\/?/, "") || "dashboard"; const [p, ...a] = h.split("/"); return { p, a }; };
+const R = () => { const h = location.hash.replace(/^#\/?/, "") || "ipmap"; const [p, ...a] = h.split("/"); return { p, a }; };
 let curDiag = null;
 async function boot() {
   setLang(S.lang);
@@ -93,7 +93,7 @@ function renderPending() {
   <button class="btn" id="lo">${t("logout")}</button> <button class="btn ghost" id="rf">${t("refresh")}</button></div></div>`;
   $("#lo").onclick = async () => { await sb.auth.signOut(); boot(); }; $("#rf").onclick = boot;
 }
-const NAV = [["dashboard", "nav_dashboard"], ["devices", "nav_devices"], ["aps", "nav_aps"], ["alerts", "nav_alerts"], ["topology", "nav_topology"], ["diag", "nav_diag"], ["reports", "nav_reports"], ["manage", "nav_manage"], ["settings", "nav_settings"], ["users", "nav_users"], ["audit", "nav_audit"]];
+const NAV = [["ipmap", "nav_ipmap"], ["dashboard", "nav_dashboard"], ["devices", "nav_devices"], ["aps", "nav_aps"], ["alerts", "nav_alerts"], ["topology", "nav_topology"], ["diag", "nav_diag"], ["reports", "nav_reports"], ["manage", "nav_manage"], ["settings", "nav_settings"], ["users", "nav_users"], ["audit", "nav_audit"]];
 function shell(body) {
   const cur = R().p === "device" ? "devices" : R().p;
   const open = S.alerts.filter(a => !a.ack_at).length;
@@ -122,7 +122,7 @@ function bindPeriod() {
 }
 function render() {
   const { p, a } = R();
-  const pages = { dashboard: pDash, devices: pDevices, device: () => pDevice(a[0]), aps: pAps, alerts: pAlerts, topology: pTopo, diag: pDiag, reports: pReports, manage: pManage, settings: pSettings, users: pUsers, audit: pAudit };
+  const pages = { ipmap: pIpmap, dashboard: pDash, devices: pDevices, device: () => pDevice(a[0]), aps: pAps, alerts: pAlerts, topology: pTopo, diag: pDiag, reports: pReports, manage: pManage, settings: pSettings, users: pUsers, audit: pAudit };
   const f = pages[p] || pDash;
   const keep = window.scrollY;
   Promise.resolve(f()).then(html => { if (html == null) return; $("#app").innerHTML = shell(html); bindShell(); bindPeriod(); (window["bind_" + p] || (() => {}))(a[0]); window.scrollTo(0, keep); });
@@ -149,6 +149,56 @@ function gauge(v) {
   return `<svg viewBox="0 0 130 80" class="gauge"><path d="M13,70 A52,52 0 0 1 117,70" fill="none" stroke="#e5e7eb" stroke-width="12" stroke-linecap="round"/><path d="M13,70 A52,52 0 0 1 117,70" fill="none" stroke="${c}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${off}"/><text x="65" y="66" text-anchor="middle" font-size="26" font-weight="700" fill="${c}">${v == null ? "-" : v}</text></svg>`;
 }
 
+
+// ---------- problems + IP map
+function probs(d) {
+  const a = S.settings.alerts || {}, m = S.settings.monitoring || {}, st = S.stats[d.id] || {}, out = [];
+  if (d.status === "offline") out.push({ sev: "bad", txt: t("pr_down") + (d.last_change ? " " + t("since") + " " + ago(d.last_change).replace(" " + t("ago"), "") : "") });
+  else if (d.status === "unreachable") out.push({ sev: "warn", txt: t("pr_unreach") });
+  else if (d.status === "unstable") out.push({ sev: "warn", txt: t("pr_unstable") });
+  if (d.status !== "offline") {
+    const lim = Math.min(a.loss_pct ?? 20, m.unstable_loss_pct ?? 10);
+    if (d.loss_pct != null && d.loss_pct >= lim) out.push({ sev: "warn", txt: `${t("pr_loss")} ${num(d.loss_pct, 0)}%` });
+    if (d.rtt_ms != null && d.rtt_ms > (m.rtt_warn_ms ?? 300)) out.push({ sev: "warn", txt: `${t("pr_slow")} ${num(d.rtt_ms, 0)} ms` });
+  }
+  if ((st.outage_count || 0) >= (a.flap_count ?? 4)) out.push({ sev: "warn", txt: `${t("pr_flap")} (${st.outage_count})` });
+  return out;
+}
+const probHtml = d => { const p = probs(d); return p.length ? p.map(x => `<span class="prob ${x.sev}">⚠ ${esc(x.txt)}</span>`).join(" ") : `<span class="muted xs">-</span>`; };
+let ipSel = null;
+const cellInfo = (ip, devByIp, alive) => {
+  const d = devByIp[ip];
+  if (d) { const p = probs(d); const k = d.status === "online" && !p.length ? "up" : d.status === "offline" ? "down" : d.status === "unknown" ? "none" : d.status === "online" ? "warn" : "warn"; return { d, k, p }; }
+  if (alive.has(ip)) return { d: null, k: "up", p: [] };
+  return { d: null, k: "none", p: [] };
+};
+function pIpmap() {
+  const info = S.probes.map(p => p.info && p.info.ipmap).filter(Boolean).sort((a, b) => (b.scanned_at || "").localeCompare(a.scanned_at || ""))[0];
+  const m = S.settings.monitoring || {}, cur = (m.ranges || []).join(", ");
+  const setBox = `<div class="card noprint"><h3>${t("ip_subnet")}</h3><form id="subf" class="toolbar"><input name="cidr" dir="ltr" placeholder="192.168.1.0/24" value="${esc(cur)}" style="min-width:220px" ${canAdmin() ? "" : "disabled"}><button class="btn primary" ${canAdmin() ? "" : "disabled"}>${t("save")}</button><button type="button" class="btn" id="subauto" ${canAdmin() ? "" : "disabled"}>${t("ip_auto")}</button></form><p class="muted sm">${t("ip_subnet_hint")}${info ? ` <b dir="ltr">${t("ip_now")}: ${esc(info.cidr)}${info.auto ? " (" + t("ip_auto_tag") + ")" : ""}</b>` : ""}</p></div>`;
+  if (!info) return `${probeBanner()}<h2>${t("nav_ipmap")}</h2><div class="card empty">${S.probes.length ? t("ip_wait") : t("no_probe")}</div>${setBox}`;
+  const base = info.cidr.split("/")[0].split(".").slice(0, 3).join("."), start = +info.cidr.split("/")[0].split(".")[3];
+  const alive = new Set(info.alive || []), devByIp = {}; S.devices.forEach(d => devByIp[d.ip] = d);
+  const cells = []; for (let i = 0; i < (info.span || 256) && start + i <= 254; i++) { const ip = `${base}.${start + i}`; cells.push({ ip, n: start + i, ...cellInfo(ip, devByIp, alive) }); }
+  const cnt = { up: 0, down: 0, warn: 0, none: 0 }; cells.forEach(c => cnt[c.k]++);
+  const withProb = cells.filter(c => c.d && (c.p.length || c.k === "down"));
+  const sel = cells.find(c => c.ip === ipSel);
+  const grid = cells.map(c => `<button class="cell ${c.k} ${c.ip === ipSel ? "sel" : ""}" data-ip="${c.ip}" title="${esc(c.ip + (c.d ? " " + dname(c.d) : ""))}"><span>${c.n}</span>${c.p.length || c.k === "down" ? '<i class="wm">⚠</i>' : ""}</button>`).join("");
+  const detail = sel ? `<div class="card seld"><b dir="ltr">${esc(sel.ip)}</b> ${sel.d ? `${esc(dname(sel.d))} ${badge(sel.d)} <a href="#/device/${sel.d.id}">${t("details")}</a>` : sel.k === "up" ? `<span class="badge" style="--c:#16a34a">${t("st_online")}</span> <span class="muted">${t("ip_new_resp")}</span>` : `<span class="badge" style="--c:#6b7280">${t("ip_noans")}</span>`}<div>${sel.d ? probHtml(sel.d) : ""}</div>${sel.d ? `<div class="muted sm">${t("response")}: ${sel.d.rtt_ms != null && sel.d.status !== "offline" ? num(sel.d.rtt_ms, 1) + " ms" : "-"} · ${t("last_seen")}: ${ago(sel.d.last_seen)}</div>` : `<div class="muted sm">${t("ip_noans_hint")}</div>`}</div>` : `<p class="muted sm">${t("ip_click")}</p>`;
+  const list = withProb.map(c => `<tr class="${c.d.status}"><td dir="ltr"><a href="#/device/${c.d.id}">${esc(c.ip)}</a></td><td>${esc(dname(c.d))}</td><td>${badge(c.d)}</td><td>${probHtml(c.d)}</td></tr>`).join("");
+  return `${probeBanner()}<h2>${t("nav_ipmap")} <span class="muted sm" dir="ltr">${esc(info.cidr)}</span></h2>
+  <div class="stats mini"><div class="stat sm" style="--c:#16a34a"><b>${cnt.up}</b><span>${t("ip_up")}</span></div><div class="stat sm" style="--c:#dc2626"><b>${cnt.down}</b><span>${t("ip_down")}</span></div><div class="stat sm" style="--c:#f59e0b"><b>${cnt.warn}</b><span>${t("ip_warn")}</span></div><div class="stat sm" style="--c:#9ca3af"><b>${cnt.none}</b><span>${t("ip_noans")}</span></div></div>
+  <div class="card"><div class="legend"><span><i style="background:#16a34a"></i>${t("ip_up")}</span><span><i style="background:#dc2626"></i>${t("ip_down")}</span><span><i style="background:#f59e0b"></i>${t("ip_warn")}</span><span><i style="background:#d1d5db"></i>${t("ip_noans")}</span><span>⚠ = ${t("problems")}</span></div>
+  <div class="ipgrid" dir="ltr">${grid}</div>${detail}<p class="muted sm">${t("ip_scan_at")}: ${fmtT(info.scanned_at)}. ${t("ip_limits")}</p></div>
+  <div class="card"><h3>⚠ ${t("problems")} (${withProb.length})</h3><div class="tw"><table><thead><tr><th>IP</th><th>${t("device")}</th><th>${t("status")}</th><th>${t("problems")}</th></tr></thead><tbody>${list || `<tr><td colspan="4" class="muted">${t("ip_noprob")}</td></tr>`}</tbody></table></div></div>${setBox}`;
+}
+window.bind_ipmap = () => {
+  document.querySelectorAll(".cell").forEach(b => b.onclick = () => { ipSel = b.dataset.ip; render(); });
+  const save = async v => { const mv = { ...(S.settings.monitoring || {}), ranges: v }; const r = await sb.from("settings").upsert({ key: "monitoring", value: mv, updated_at: new Date().toISOString() }); if (r.error) return toast(r.error.message, "critical"); audit("settings.subnet", v.join(",") || "auto"); toast(t("ip_saved")); refresh(); };
+  $("#subf")?.addEventListener("submit", e => { e.preventDefault(); const v = e.target.cidr.value.split(/[\s,]+/).filter(Boolean); if (v.some(x => !/^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(x))) return toast("CIDR: 192.168.1.0/24", "critical"); save(v); });
+  $("#subauto")?.addEventListener("click", () => save([]));
+};
+
 // ---------- pages
 function counts() { const c = { online: 0, offline: 0, unstable: 0, unreachable: 0, unknown: 0, new: 0, ap: 0 }; S.devices.forEach(d => { c[d.status]++; if (isNew(d)) c.new++; if (d.dtype === "ap") c.ap++; }); return c; }
 function pDash() {
@@ -168,11 +218,11 @@ function filtered() {
 }
 function deviceTable(compact) {
   const f = S.filter, types = [...new Set(S.devices.map(d => d.dtype))];
-  const rows = filtered().map(d => { const s = S.stats[d.id] || {}; return `<tr class="${d.status}"><td><a href="#/device/${d.id}">${esc(dname(d))}</a>${d.critical ? ` <span class="crit" title="${t("critical")}">★</span>` : ""}</td><td dir="ltr">${esc(d.ip)}</td><td class="hide-s" dir="ltr">${esc(d.mac || "-")}</td><td>${dtype(d.dtype)}</td><td>${badge(d)}${d.status === "unreachable" && d.parent_id ? `<div class="muted xs">${t("unreach_via")} ${esc(dname(S.devices.find(x => x.id === d.parent_id) || { ip: "?" }))}</div>` : ""}</td><td>${d.rtt_ms != null && d.status !== "offline" ? num(d.rtt_ms, 1) + " ms" : "-"}</td><td>${num(s.outage_count || 0)}</td><td class="hide-s">${fmtDur(s.downtime_s || 0)}</td><td class="hide-s">${ago(d.last_seen)}</td></tr>`; }).join("");
+  const rows = filtered().map(d => { const s = S.stats[d.id] || {}; return `<tr class="${d.status}"><td><a href="#/device/${d.id}">${esc(dname(d))}</a>${d.critical ? ` <span class="crit" title="${t("critical")}">★</span>` : ""}</td><td dir="ltr">${esc(d.ip)}</td><td class="hide-s" dir="ltr">${esc(d.mac || "-")}</td><td>${dtype(d.dtype)}</td><td>${badge(d)}${d.status === "unreachable" && d.parent_id ? `<div class="muted xs">${t("unreach_via")} ${esc(dname(S.devices.find(x => x.id === d.parent_id) || { ip: "?" }))}</div>` : ""}</td><td>${d.rtt_ms != null && d.status !== "offline" ? num(d.rtt_ms, 1) + " ms" : "-"}</td><td>${num(s.outage_count || 0)}</td><td class="hide-s">${fmtDur(s.downtime_s || 0)}</td><td>${probHtml(d)}</td><td class="hide-s">${ago(d.last_seen)}</td></tr>`; }).join("");
   return `<div class="card"><div class="toolbar"><h3>${t("live_table")}</h3><input id="fq" placeholder="${t("search")}" value="${esc(f.q)}"><select id="ft"><option value="">${t("all_types")}</option>${types.map(x => `<option value="${x}" ${f.type === x ? "selected" : ""}>${dtype(x)}</option>`).join("")}</select>
   <select id="fs"><option value="">${t("all_status")}</option>${["online", "offline", "unstable", "unreachable", "unknown", "new"].map(x => `<option value="${x}" ${f.status === x ? "selected" : ""}>${t("st_" + x)}</option>`).join("")}</select>
   <select id="fo">${["name", "ip", "failures", "downtime"].map(x => `<option value="${x}" ${f.sort === x ? "selected" : ""}>${t(x === "name" ? "sort_name" : x === "ip" ? "sort_ip" : x === "failures" ? "sort_failures" : "sort_downtime")}</option>`).join("")}</select></div>
-  <div class="tw"><table><thead><tr><th>${t("device")}</th><th>${t("ip")}</th><th class="hide-s">${t("mac")}</th><th>${t("type")}</th><th>${t("status")}</th><th>${t("response")}</th><th>${t("failures")}</th><th class="hide-s">${t("downtime")}</th><th class="hide-s">${t("last_seen")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  <div class="tw"><table><thead><tr><th>${t("device")}</th><th>${t("ip")}</th><th class="hide-s">${t("mac")}</th><th>${t("type")}</th><th>${t("status")}</th><th>${t("response")}</th><th>${t("failures")}</th><th class="hide-s">${t("downtime")}</th><th>${t("problems")}</th><th class="hide-s">${t("last_seen")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 function bindTable() {
   const re = () => { const el = $("#fq"); const pos = el.selectionStart; render(); setTimeout(() => { const e2 = $("#fq"); if (e2) { e2.focus(); e2.setSelectionRange(pos, pos); } }, 30); };

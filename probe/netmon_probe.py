@@ -236,6 +236,17 @@ def read_arp():
     return table
 
 
+def local_ip_guess():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return None
+
+
 def local_networks():
     """Best effort list of local IPv4 networks (as ipaddress networks, /24 or smaller), gateway guess."""
     nets = []
@@ -604,7 +615,7 @@ class Probe:
             alerts = list(self.pending["alerts"][:200])
             results = list(self.pending["results"])
         payload = {"version": VERSION, "host": socket.gethostname(), "info": {"os": platform.platform(), "python": platform.python_version(),
-                   "icmp": icmp_works(), "gateway": self.gateway, "devices": len(devs)},
+                   "icmp": icmp_works(), "gateway": self.gateway, "devices": len(devs), "ipmap": getattr(self, "ipmap", None)},
                    "devices": devs, "outages": pend_out, "samples": samples, "alerts": alerts, "results": results}
         resp = self.rpc("probe_sync", {"p_key": self.cfg["probe_key"], "p": payload}, timeout=60)
         with self.lock:
@@ -972,6 +983,18 @@ class Probe:
             if ip not in found and any(ipaddress.ip_address(ip) in n for n in nets):
                 found[ip] = ([], None)
         log("discovery: %d live addresses" % len(found))
+        try:
+            n0 = nets[0]
+            base = int(n0.network_address)
+            if n0.prefixlen < 24:
+                n0 = ipaddress.ip_network("%s/24" % ipaddress.ip_address(base), strict=False)
+            first = int(n0.network_address)
+            span = min(256, n0.num_addresses)
+            alive_list = sorted(ip for ip in found if first <= int(ipaddress.ip_address(ip)) < first + span)
+            self.ipmap = {"cidr": str(n0), "scanned_at": now_iso(), "alive": alive_list, "span": span,
+                          "probe_ip": local_ip_guess(), "auto": not bool(self.mon("ranges", []))}
+        except Exception as e:
+            log("ipmap error", e)
         names = {}
         nf = {self.pool.submit(lambda i: socket.gethostbyaddr(i)[0], ip): ip for ip in found}
         for f in cf.as_completed(nf):
@@ -1209,6 +1232,10 @@ class Probe:
         while not self.stop.is_set():
             try:
                 due = (not self.mon("auto_discover", True) is False) and time.time() - self.last_discovery > float(self.mon("discovery_interval_min", 15)) * 60
+                cur_r = tuple(self.mon("ranges", []) or [])
+                if getattr(self, "_last_ranges", cur_r) != cur_r:
+                    self.rescan_now = True
+                self._last_ranges = cur_r
                 if due or self.rescan_now or not self.last_discovery:
                     self.rescan_now = False
                     self.discover()
