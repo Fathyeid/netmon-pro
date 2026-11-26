@@ -581,7 +581,7 @@ class Probe:
     def rpc(self, fn, body, timeout=30):
         url = self.cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/" + fn
         req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
-            "apikey": self.cfg["anon_key"], "Authorization": "Bearer " + self.cfg["anon_key"],
+            "apikey": (self.cfg.get("anon_key") or self.cfg.get("supabase_anon_key")), "Authorization": "Bearer " + (self.cfg.get("anon_key") or self.cfg.get("supabase_anon_key")),
             "Content-Type": "application/json", "Content-Profile": "netmon", "Accept-Profile": "netmon"})
         try:
             return json.loads(urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()).read().decode() or "null")
