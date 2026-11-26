@@ -158,7 +158,15 @@ function wizard() {
   return `<div class="card wiz"><h3>${t("wz_title")}</h3><ol class="steps"><li>${t("wz_s1")}</li><li>${t("wz_s2")}</li><li>${t("wz_s3")}</li></ol>
   <button class="btn primary big" id="wzwin">⬇ ${t("wz_dl_win")}</button>
   ${k ? `<div class="muted sm" style="margin-top:10px">${t("wz_linux")}<br><code dir="ltr" id="lxcmd">curl -fsSL ${location.origin}/probe/install.sh | sudo bash -s -- ${esc(k)}</code> <button class="btn sm" id="wzcp">${t("wz_copy")}</button></div>` : `<button class="btn ghost sm" id="wzlx">${t("wz_linux_btn")}</button>`}
-  <p class="muted sm">${t("wz_note")}</p></div>`;
+  <p class="muted sm">${t("wz_note")}</p></div>${androidCard()}`;
+}
+let andShow = false;
+function androidCard() {
+  const k = lastProbe && lastProbe.key;
+  const cmd = k ? `curl -fsSL ${location.origin}/probe/install_termux.sh | bash -s -- ${k}` : "";
+  return `<div class="card wiz"><h3>📱 ${t("an_title")}</h3><ol class="steps"><li>${t("an_s1")} <a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noopener">F-Droid: Termux</a></li><li>${t("an_s2")}</li><li>${t("an_s3")}</li></ol>
+  ${andShow && k ? `<code dir="ltr" id="ancmd" class="cmd">${esc(cmd)}</code><div><button class="btn primary" id="ancp">${t("wz_copy")}</button></div>` : `<button class="btn primary big" id="wzand">${t("an_btn")}</button>`}
+  <p class="muted sm">${t("an_note")}</p></div>`;
 }
 async function newProbe() {
   const r = await sb.rpc("register_probe", { p_name: "PC-" + Math.random().toString(36).slice(2, 6).toUpperCase() });
@@ -172,6 +180,8 @@ function batFor(key) {
 }
 function bindWizard() {
   $("#wzwin")?.addEventListener("click", async () => { const p = lastProbe || await newProbe(); if (!p) return; dl(batFor(p.key), "NetMon-Scanner-Setup.bat"); audit("probe.download", "windows"); toast(t("wz_dl_ok")); });
+  $("#wzand")?.addEventListener("click", async () => { const p = lastProbe || await newProbe(); if (!p) return; andShow = true; audit("probe.download", "android"); render(); });
+  $("#ancp")?.addEventListener("click", async () => { const el = $("#ancmd"); try { await navigator.clipboard.writeText(el.textContent); toast(t("an_copied")); } catch (e) { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); toast(t("an_selected")); } });
   $("#wzlx")?.addEventListener("click", async () => { if (await newProbe()) render(); });
   $("#wzcp")?.addEventListener("click", () => { navigator.clipboard?.writeText($("#lxcmd").textContent); toast(t("saved")); });
 }
