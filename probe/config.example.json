@@ -1,0 +1,8 @@
+{
+  "supabase_url": "https://YOUR-PROJECT.supabase.co",
+  "supabase_anon_key": "YOUR-ANON-KEY",
+  "probe_key": "KEY-FROM-DASHBOARD-SETTINGS-PROBES",
+  "snmp_communities": ["public"],
+  "telegram_bot_token": "",
+  "smtp": { "host": "", "port": 587, "user": "", "password": "", "from": "", "starttls": true }
+}

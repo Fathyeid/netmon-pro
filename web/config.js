@@ -1,0 +1,1 @@
+window.NETMON_CONFIG = { SUPABASE_URL: "https://umksjkamcwkazkcmqlll.supabase.co", SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVta3Nqa2FtY3drYXprY21xbGxsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2MTQ1MDAsImV4cCI6MjExMTE5MDUwMH0.KyMS0Mh5axh-_z-KV7Cf-ZQXO1Ed14y1KGkt9cljhnM" };
