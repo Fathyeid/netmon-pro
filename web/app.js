@@ -150,6 +150,32 @@ function gauge(v) {
 }
 
 
+
+// ---------- one-click scanner install
+function wizard() {
+  if (!isSuper()) return `<div class="card banner warn">${t("wz_need_super")}</div>`;
+  const k = lastProbe && lastProbe.key;
+  return `<div class="card wiz"><h3>${t("wz_title")}</h3><ol class="steps"><li>${t("wz_s1")}</li><li>${t("wz_s2")}</li><li>${t("wz_s3")}</li></ol>
+  <button class="btn primary big" id="wzwin">⬇ ${t("wz_dl_win")}</button>
+  ${k ? `<div class="muted sm" style="margin-top:10px">${t("wz_linux")}<br><code dir="ltr" id="lxcmd">curl -fsSL ${location.origin}/probe/install.sh | sudo bash -s -- ${esc(k)}</code> <button class="btn sm" id="wzcp">${t("wz_copy")}</button></div>` : `<button class="btn ghost sm" id="wzlx">${t("wz_linux_btn")}</button>`}
+  <p class="muted sm">${t("wz_note")}</p></div>`;
+}
+async function newProbe() {
+  const r = await sb.rpc("register_probe", { p_name: "PC-" + Math.random().toString(36).slice(2, 6).toUpperCase() });
+  if (r.error) { toast(r.error.message, "critical"); return null; }
+  lastProbe = r.data; return r.data;
+}
+function batFor(key) {
+  const cmd = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; & ([scriptblock]::Create((irm '${location.origin}/probe/install.ps1' -UseBasicParsing))) -Key '${key}'`;
+  const bat = ["@echo off", "title NetMon Pro scanner setup", "net session >nul 2>&1", "if %errorlevel% neq 0 (", "  powershell -NoProfile -Command \"Start-Process -FilePath '%~f0' -Verb RunAs\"", "  exit /b", ")", "echo Installing NetMon scanner, please wait...", `powershell -NoProfile -ExecutionPolicy Bypass -Command "${cmd}"`, "echo.", `start "" "${location.origin}/#/ipmap"`, "echo Done. You can close this window.", "pause"].join("\r\n");
+  return new Blob([bat], { type: "application/octet-stream" });
+}
+function bindWizard() {
+  $("#wzwin")?.addEventListener("click", async () => { const p = lastProbe || await newProbe(); if (!p) return; dl(batFor(p.key), "NetMon-Scanner-Setup.bat"); audit("probe.download", "windows"); toast(t("wz_dl_ok")); });
+  $("#wzlx")?.addEventListener("click", async () => { if (await newProbe()) render(); });
+  $("#wzcp")?.addEventListener("click", () => { navigator.clipboard?.writeText($("#lxcmd").textContent); toast(t("saved")); });
+}
+
 // ---------- problems + IP map
 function probs(d) {
   const a = S.settings.alerts || {}, m = S.settings.monitoring || {}, st = S.stats[d.id] || {}, out = [];
@@ -165,7 +191,7 @@ function probs(d) {
   return out;
 }
 const probHtml = d => { const p = probs(d); return p.length ? p.map(x => `<span class="prob ${x.sev}">⚠ ${esc(x.txt)}</span>`).join(" ") : `<span class="muted xs">-</span>`; };
-let ipSel = null;
+let ipSel = null, lastProbe = null;
 const cellInfo = (ip, devByIp, alive) => {
   const d = devByIp[ip];
   if (d) { const p = probs(d); const k = d.status === "online" && !p.length ? "up" : d.status === "offline" ? "down" : d.status === "unknown" ? "none" : d.status === "online" ? "warn" : "warn"; return { d, k, p }; }
@@ -176,7 +202,7 @@ function pIpmap() {
   const info = S.probes.map(p => p.info && p.info.ipmap).filter(Boolean).sort((a, b) => (b.scanned_at || "").localeCompare(a.scanned_at || ""))[0];
   const m = S.settings.monitoring || {}, cur = (m.ranges || []).join(", ");
   const setBox = `<div class="card noprint"><h3>${t("ip_subnet")}</h3><form id="subf" class="toolbar"><input name="cidr" dir="ltr" placeholder="192.168.1.0/24" value="${esc(cur)}" style="min-width:220px" ${canAdmin() ? "" : "disabled"}><button class="btn primary" ${canAdmin() ? "" : "disabled"}>${t("save")}</button><button type="button" class="btn" id="subauto" ${canAdmin() ? "" : "disabled"}>${t("ip_auto")}</button></form><p class="muted sm">${t("ip_subnet_hint")}${info ? ` <b dir="ltr">${t("ip_now")}: ${esc(info.cidr)}${info.auto ? " (" + t("ip_auto_tag") + ")" : ""}</b>` : ""}</p></div>`;
-  if (!info) return `${probeBanner()}<h2>${t("nav_ipmap")}</h2><div class="card empty">${S.probes.length ? t("ip_wait") : t("no_probe")}</div>${setBox}`;
+  if (!info) return `${probeBanner()}<h2>${t("nav_ipmap")}</h2><div class="card empty">${S.probes.length ? t("ip_wait") : t("no_probe")}</div>${wizard()}${setBox}`;
   const base = info.cidr.split("/")[0].split(".").slice(0, 3).join("."), start = +info.cidr.split("/")[0].split(".")[3];
   const alive = new Set(info.alive || []), devByIp = {}; S.devices.forEach(d => devByIp[d.ip] = d);
   const cells = []; for (let i = 0; i < (info.span || 256) && start + i <= 254; i++) { const ip = `${base}.${start + i}`; cells.push({ ip, n: start + i, ...cellInfo(ip, devByIp, alive) }); }
@@ -193,6 +219,7 @@ function pIpmap() {
   <div class="card"><h3>⚠ ${t("problems")} (${withProb.length})</h3><div class="tw"><table><thead><tr><th>IP</th><th>${t("device")}</th><th>${t("status")}</th><th>${t("problems")}</th></tr></thead><tbody>${list || `<tr><td colspan="4" class="muted">${t("ip_noprob")}</td></tr>`}</tbody></table></div></div>${setBox}`;
 }
 window.bind_ipmap = () => {
+  bindWizard();
   document.querySelectorAll(".cell").forEach(b => b.onclick = () => { ipSel = b.dataset.ip; render(); });
   const save = async v => { const mv = { ...(S.settings.monitoring || {}), ranges: v }; const r = await sb.from("settings").upsert({ key: "monitoring", value: mv, updated_at: new Date().toISOString() }); if (r.error) return toast(r.error.message, "critical"); audit("settings.subnet", v.join(",") || "auto"); toast(t("ip_saved")); refresh(); };
   $("#subf")?.addEventListener("submit", e => { e.preventDefault(); const v = e.target.cidr.value.split(/[\s,]+/).filter(Boolean); if (v.some(x => !/^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(x))) return toast("CIDR: 192.168.1.0/24", "critical"); save(v); });
@@ -371,18 +398,18 @@ window.bind_manage = () => {
 };
 
 // ---------- settings / users / audit
-let lastProbe = null;
 function pSettings() {
   const m = S.settings.monitoring || {}, a = S.settings.alerts || {};
   const n = (k, v, l) => `<label>${l}<input type="number" name="${k}" value="${v ?? ""}"></label>`;
   const ck = (k, v, l) => `<label class="row"><input type="checkbox" name="${k}" ${v ? "checked" : ""}> ${l}</label>`;
-  return `<h2>${t("settings")}</h2><div class="card"><h3>${t("probes")}</h3><div class="tw"><table><thead><tr><th>${t("probe_name")}</th><th>${t("host_l")}</th><th>${t("version")}</th><th>${t("last_report")}</th></tr></thead><tbody>${S.probes.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.host || "-")}</td><td>${esc(p.version || "-")}</td><td>${p.last_seen ? ago(p.last_seen) : t("never_seen")}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">${t("no_probe")}</td></tr>`}</tbody></table></div>
+  return `<h2>${t("settings")}</h2>${wizard()}<div class="card"><h3>${t("probes")}</h3><div class="tw"><table><thead><tr><th>${t("probe_name")}</th><th>${t("host_l")}</th><th>${t("version")}</th><th>${t("last_report")}</th></tr></thead><tbody>${S.probes.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.host || "-")}</td><td>${esc(p.version || "-")}</td><td>${p.last_seen ? ago(p.last_seen) : t("never_seen")}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">${t("no_probe")}</td></tr>`}</tbody></table></div>
   ${lastProbe ? `<div class="banner ok">${t("probe_created")}<br><code dir="ltr">${esc(lastProbe.key)}</code><br><button class="btn primary" id="dlcfg">${t("download_cfg")}</button></div>` : ""}
   ${isSuper() ? `<form id="pf2" class="toolbar"><input name="name" placeholder="${t("probe_name")}" required><button class="btn primary">${t("add_probe")}</button></form>` : ""}<p class="muted sm">${t("install_steps")}</p></div>
   <form id="setf"><div class="grid2"><div class="card"><h3>${t("monitoring")}</h3>${n("interval_s", m.interval_s, t("interval"))}${n("timeout_ms", m.timeout_ms, t("timeout"))}${n("retries", m.retries, t("retries"))}${n("confirm_fails", m.confirm_fails, t("confirm_fails"))}${n("unstable_loss_pct", m.unstable_loss_pct, t("unstable_loss"))}${n("rtt_warn_ms", m.rtt_warn_ms, t("rtt_warn"))}${ck("auto_discover", m.auto_discover, t("auto_disc"))}${n("discovery_interval_min", m.discovery_interval_min, t("disc_every"))}<label>${t("ranges")}<textarea name="ranges" rows="3" dir="ltr">${esc((m.ranges || []).join("\n"))}</textarea></label></div>
   <div class="card"><h3>${t("alert_rules")}</h3>${ck("on_down", a.on_down, t("on_down"))}${ck("on_up", a.on_up, t("on_up"))}${ck("on_new", a.on_new, t("on_new"))}${ck("on_ap_down", a.on_ap_down, t("on_ap_down"))}${n("loss_pct", a.loss_pct, t("loss_thr"))}${n("rtt_ms", a.rtt_ms, t("rtt_thr"))}${n("flap_count", a.flap_count, t("flap_cnt"))}${n("flap_window_min", a.flap_window_min, t("flap_win"))}${n("group_down", a.group_down, t("group_down"))}${ck("only_critical_external", a.only_critical_external, t("only_crit_ext"))}<label>${t("telegram_chat")}<input name="telegram_chat_id" value="${esc(a.telegram_chat_id || "")}" dir="ltr"></label><label>${t("email_to")}<input name="email_to" value="${esc(a.email_to || "")}" dir="ltr"></label><p class="muted sm">${t("secrets_hint")}</p></div></div><button class="btn primary">${t("save")}</button></form>`;
 }
 window.bind_settings = () => {
+  bindWizard();
   $("#pf2")?.addEventListener("submit", async e => { e.preventDefault(); const r = await sb.rpc("register_probe", { p_name: e.target.name.value }); if (r.error) return toast(r.error.message, "critical"); lastProbe = r.data; render(); });
   $("#dlcfg")?.addEventListener("click", () => { const cfg = { supabase_url: CFG.SUPABASE_URL, supabase_anon_key: CFG.SUPABASE_ANON_KEY, probe_key: lastProbe.key, schema: "netmon" }; dl(new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" }), "config.json"); });
   $("#setf").onsubmit = async e => { e.preventDefault(); const f = e.target, g = (k, c) => c ? f[k].checked : (f[k].value === "" ? null : +f[k].value);
